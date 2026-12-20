@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="760" viewBox="0 0 1320 760">
+<rect width="1320" height="760" fill="#f8fafc"/>
+<g font-family="DejaVu Sans,sans-serif">
+<text x="38" y="54" font-size="32" font-weight="bold" fill="#172a3a">Test ESP32-C3 + DRV8833 — dwie diody LED</text>
+<text x="40" y="86" font-size="17" fill="#526678">Sprawdzenie obu polaryzacji przed podłączeniem sznura lampek.</text>
+<rect x="72" y="111" width="270" height="56" rx="9" fill="#dce4ec" stroke="#64748b" stroke-width="2"/>
+<text x="207" y="145" font-size="21" text-anchor="middle" font-weight="bold" fill="#334155">USB-C • 5 V</text>
+<path d="M207 167 V184" stroke="#64748b" fill="none" stroke-width="5"/>
+<rect x="72" y="184" width="270" height="330" rx="12" fill="#236d55"/>
+<rect x="470" y="184" width="300" height="330" rx="12" fill="#354661"/>
+<g fill="white" font-weight="bold" font-size="22"><text x="207" y="217" text-anchor="middle">ESP32-C3 Super Mini</text><text x="620" y="217" text-anchor="middle">DRV8833</text></g>
+<g font-size="20" fill="white" text-anchor="end"><text x="323" y="277">5V</text><text x="323" y="335">GND</text><text x="323" y="393">GPIO4</text><text x="323" y="451">GPIO5</text></g>
+<g font-size="19" fill="white"><text x="490" y="277">VCC</text><text x="490" y="335">GND</text><text x="490" y="393">IN1 + IN3</text><text x="490" y="451">IN2 + IN4</text></g>
+<g stroke-width="7" fill="none" stroke-linecap="round">
+<path d="M342 270 H470" stroke="#df4141"/><path d="M342 328 H470" stroke="#374151"/><path d="M342 386 H470" stroke="#1676cf"/><path d="M342 444 H470" stroke="#8454ca"/>
+</g>
+<g font-size="17" font-weight="bold" text-anchor="end"><text x="753" y="261" fill="#fde047">OUT1+OUT3</text><text x="753" y="428" fill="#4ade80">OUT2+OUT4</text></g>
+<!-- Two output wires, one common series resistor, two antiparallel branches. -->
+<path d="M770 270 H803 V192 H827" stroke="#eab308" stroke-width="7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="827" y="180" width="100" height="24" rx="4" stroke="#8c7655" stroke-width="2" fill="#cbb38e"/>
+<g><rect x="841" y="180" width="7" height="24" fill="#ea580c"/><rect x="858" y="180" width="7" height="24" fill="#ea580c"/><rect x="875" y="180" width="7" height="24" fill="#854d0e"/><rect x="912" y="180" width="7" height="24" fill="#bba34d"/></g>
+<text x="877" y="165" fill="#34465a" font-size="19" font-weight="bold" text-anchor="middle">330 Ω / 0,25 W</text>
+<!-- LEFT node: resistor output. RIGHT node: L2. No direct connection between nodes. -->
+<path d="M927 192 H958 V441 M958 270 H1046 M1075 270 H1200 M958 441 H1046 M1075 441 H1200" stroke="#687b8c" stroke-width="4.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M770 437 H800 V492 H1200 V270" stroke="#16a34a" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="#687b8c"><circle cx="958" cy="270" r="5"/><circle cx="958" cy="441" r="5"/></g><g fill="#16a34a"><circle cx="1200" cy="270" r="5"/><circle cx="1200" cy="441" r="5"/></g>
+<!-- Opposite diode symbols -->
+<g stroke="#df4141" fill="#df4141" stroke-width="3"><path d="M1046 255 L1075 270 L1046 285 Z"/><path d="M1075 253 V287" fill="none"/><path d="M1060 250 l13 -14 m-6 2 6 -2 -1 6 M1073 250 l13 -14 m-6 2 6 -2 -1 6" fill="none"/></g>
+<g stroke="#16a34a" fill="#16a34a" stroke-width="3"><path d="M1075 426 L1046 441 L1075 456 Z"/><path d="M1046 424 V458" fill="none"/><path d="M1060 421 l13 -14 m-6 2 6 -2 -1 6 M1073 421 l13 -14 m-6 2 6 -2 -1 6" fill="none"/></g>
+<g font-size="20" font-weight="bold" text-anchor="middle"><text x="1060" y="220" fill="#c62c2c">LED 1</text><text x="1060" y="391" fill="#15803d">LED 2</text></g>
+<g font-size="15" fill="#34465a"><text x="991" y="303">+ długa</text><text x="1090" y="303">− krótka</text><text x="991" y="474">− krótka</text><text x="1090" y="474">+ długa</text></g>
+<text x="488" y="486" font-size="13" fill="#dce6f2">EEP: bez przewodu przy zamkniętej zworce</text><text x="488" y="503" font-size="13" fill="#dce6f2">ULT: niepodłączony</text>
+<rect x="38" y="549" width="1244" height="182" rx="12" fill="white" stroke="#d5dce3" stroke-width="2"/>
+<text x="58" y="582" font-size="22" font-weight="bold" fill="#203346">Jak lutować</text>
+<g font-size="17" fill="#34465a">
+<text x="58" y="613">1. Żółty przewód (OUT1 + OUT3) → rezystor 330 Ω → długa nóżka LED 1 oraz krótka nóżka LED 2.</text>
+<text x="58" y="640">2. Zielony przewód (OUT2 + OUT4) → krótka nóżka LED 1 oraz długa nóżka LED 2.</text>
+<text x="58" y="667">3. Po odwróceniu polaryzacji świeci druga dioda. Nie łącz obu wyjść bezpośrednio ze sobą.</text>
+<text x="58" y="701" font-size="15" fill="#67778a">Na czas programowania przez USB laptopa odłącz właściwy zestaw lampek. Schemat dotyczy diod testowych.</text>
+</g></g></svg>

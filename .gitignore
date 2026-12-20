@@ -1,0 +1,15 @@
+.build/
+android/build/
+android/*.apk
+*.keystore
+*.jks
+*.pem
+*.key
+.env
+.env.*
+*secrets*.h
+*secrets*.json
+*password*.txt
+wifi-local.txt
+*.log
+__pycache__/
