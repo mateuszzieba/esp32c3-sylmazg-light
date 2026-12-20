@@ -1,6 +1,14 @@
-# Sylmazg Light v2
+# Sylmazg Light v2.1
 
 DIY controller for two-wire, polarity-reversing 5 V LED strings, based on the ESP32-C3 Super Mini and parallel DRV8833 H-bridges. It provides a local web panel and a native Android pilot supporting both Wi-Fi and Bluetooth LE. No cloud account is required.
+
+## Update v2.1
+
+- Standalone USB: serial output uses zero TX timeout, so USB logging does not wait for an open serial monitor.
+- BLE: cached GATT values avoid the Arduino ESP32 3.3.5 NimBLE read callback bug ([issue #12198](https://github.com/espressif/arduino-esp32/issues/12198)).
+- Android: automatic DNS-SD discovery of `_sylmazg._tcp.` on the same local network; manual IP and BLE remain available if multicast is blocked.
+- Default local PIN after upgrading from v2: `12345678`. It is deliberately simple and **not a security boundary**. Use only on a trusted LAN; do not expose the HTTP control to the public internet. The code can be replaced via USB with `pin 87654321` (example), and viewed using `info`. The app has a Show/Hide code option.
+- With the existing public project repository and installed dev tools, `bash scripts/update-v21.sh /dev/ttyACM0` builds the APK, flashes firmware, commits only the release files, pushes, and creates the v2.1 release. Close the monitor first. It will stop on any error.
 
 ## Hardware
 
@@ -59,7 +67,7 @@ bash android/build-ubuntu.sh
 
 Requirements: JDK 9+ (recommended JDK 17/21), Android SDK platform 34+, installed build-tools with aapt2/d8/zipalign/apksigner. The script uses Java 8 bytecode via `javac --release 8 -classpath android.jar` and signs with a local test key. The key is **not** in the project.
 
-After successful build, install `android/SylmazgLight-v2.apk` on your Android phone. It has the same UI as the browser panel:
+After successful build, install `android/SylmazgLight-v2.1.apk` on your Android phone. It has the same UI as the browser panel:
 - Wi-Fi: enter IP or local hostname; tap Connect.
 - Bluetooth: enter the code from USB monitor, authorize Nearby Devices access, then tap Find and connect. No router is needed in BLE-only mode. The app reads current network, IP and RSSI through BLE; when given an IP it fills the Wi-Fi address field.
 - Select Auto or a specific network from either connection method. Prefer BLE when changing to a router on a different subnet. If BLE has been disabled, use `bleon` or `bleonly` over USB.
@@ -87,4 +95,4 @@ Publication creates a **public** GitHub repo under the authenticated account, af
 
 ## Status
 
-v1 hardware and USB flash tested on the ESP32-C3 by the project owner. v2 effect and network-selection logic tested as host C++ unit tests; shell scripts and web JS checked. The target firmware and APK still require compilation and real-device validation on the owner's Ubuntu laptop. Simultaneous Wi-Fi+BLE stability remains a hardware test; the separate radio modes are included as a fallback.
+v1 hardware and USB flash tested on the ESP32-C3 by the project owner. v2 compiled and APK was published. v2.1 effect and network-selection logic tested as host C++ unit tests; shell scripts and web JS checked. The changed firmware and APK still require compilation and real-device validation on the owner's Ubuntu laptop. Simultaneous Wi-Fi+BLE stability remains a hardware test; the separate radio modes are included as a fallback.

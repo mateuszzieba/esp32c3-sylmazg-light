@@ -105,7 +105,7 @@ String stateJSON(){
   result+=",\"rssi\":"+String(connected?WiFi.RSSI():RSSI_UNKNOWN);
   result+=",\"disconnects\":"+String(disconnects)+",\"lastReason\":"+String(lastDropReason?lastDropReason:__atomic_load_n(&lastReason,__ATOMIC_RELAXED));
   result+=",\"ble\":"+String(bleStarted?1:0)+",\"wifiStatus\":"+jsonQuote(bleOnly?"ble-only":connected?"connected":netPhase==Scanning?"scanning":netPhase==Connecting?"connecting":"waiting");
-  result+="}";return result;
+  result+=",\"device\":\"sylmazg-light\",\"version\":\"2.1\"}";return result;
 }
 bool validCommand(const char* c){
   if(!c||!c[0]||!c[1])return false;
@@ -144,19 +144,24 @@ class CommandCallbacks:public BLECharacteristicCallbacks {
     xQueueSend(commands,&request,0);
   }
 };
-class ReadCallbacks:public BLECharacteristicCallbacks {
-  void onRead(BLECharacteristic* c) override {
-    bool auth=__atomic_load_n(&bleAuth,__ATOMIC_RELAXED);
-    String result;
-    if(c==bleStatus)result=stateCSV(auth);
-    else if(!auth)result="locked";
-    else if(c==bleAddress){uint32_t a=__atomic_load_n(&ipWord,__ATOMIC_RELAXED);result=a?IPAddress(a).toString():"none";}
-    else if(c==bleNetwork){uint32_t n=__atomic_load_n(&netWord,__ATOMIC_RELAXED);result=String(n&255)+","+String((n>>8)&255)+","+String(int((n>>16)&255)-127);}
-    else if(c==bleName1){result=ssid[0];if(!result.length())result="-";}
-    else if(c==bleName2){result=ssid[1];if(!result.length())result="-";}
-    c->setValue((uint8_t*)result.c_str(),result.length());
-  }
-};
+// ESP32 Arduino 3.3.5 NimBLE may not invoke onRead() (issue #12198).
+// Keep the readable characteristic values populated from the application loop.
+void setBLEValue(BLECharacteristic* c,const String& v,String& previous){
+  if(c&&v!=previous){c->setValue((uint8_t*)v.c_str(),v.length());previous=v;}
+}
+void refreshBLE(){
+  if(!bleStarted)return;
+  static String cachedStatus,cachedIp,cachedNetwork,cachedName1,cachedName2;
+  bool auth=__atomic_load_n(&bleAuth,__ATOMIC_RELAXED);
+  uint32_t a=__atomic_load_n(&ipWord,__ATOMIC_RELAXED);
+  uint32_t n=__atomic_load_n(&netWord,__ATOMIC_RELAXED);
+  setBLEValue(bleStatus,stateCSV(auth),cachedStatus);
+  setBLEValue(bleAddress,auth?(a?IPAddress(a).toString():String("none")):String("locked"),cachedIp);
+  String networkValue=String(n&255)+","+String((n>>8)&255)+","+String(int((n>>16)&255)-127);
+  setBLEValue(bleNetwork,auth?networkValue:String("locked"),cachedNetwork);
+  setBLEValue(bleName1,auth?(ssid[0].length()?ssid[0]:String("-")):String("locked"),cachedName1);
+  setBLEValue(bleName2,auth?(ssid[1].length()?ssid[1]:String("-")):String("locked"),cachedName2);
+}
 void startBLE(){
   if(bleStarted||!commands||!bleAllowed)return;
   Serial.println("Uruchamianie Bluetooth LE...");
@@ -170,21 +175,21 @@ void startBLE(){
   bleName1=service->createCharacteristic(SSID1_UUID,BLECharacteristic::PROPERTY_READ);
   bleName2=service->createCharacteristic(SSID2_UUID,BLECharacteristic::PROPERTY_READ);
   control->setCallbacks(new CommandCallbacks());
-  bleStatus->setCallbacks(new ReadCallbacks());bleAddress->setCallbacks(new ReadCallbacks());
-  bleNetwork->setCallbacks(new ReadCallbacks());bleName1->setCallbacks(new ReadCallbacks());bleName2->setCallbacks(new ReadCallbacks());
+  bleStarted=true;
+  refreshBLE(); // initialize before clients can read
   service->start();
   auto advertising=BLEDevice::getAdvertising();advertising->addServiceUUID(SERVICE_UUID);advertising->setScanResponse(true);advertising->start();
-  bleStarted=true;Serial.println("Bluetooth LE gotowy");
+  Serial.println("Bluetooth LE gotowy");
 }
 void printInfo(){
-  Serial.println("\nSylmazg Light v2");
+  Serial.println("\nSylmazg Light v2.1");
   Serial.print("Nazwa BLE/AP: ");Serial.println(apName);
   Serial.print("Kod dostepu (AP i BLE): ");Serial.println(pin);
   Serial.printf("Siec 1: %s | Siec 2: %s | wybor: %s\n",ssid[0].c_str(),ssid[1].c_str(),wifiPref==0?"AUTO":wifiPref==1?"1":"2");
   Serial.printf("BLE: %s | rozlaczenia: %lu | przyczyna: %lu\n",bleStarted?"gotowy":bleAllowed?"oczekuje":"wylaczony",(unsigned long)disconnects,(unsigned long)__atomic_load_n(&lastReason,__ATOMIC_RELAXED));
   if(WiFi.status()==WL_CONNECTED){Serial.printf("Wi-Fi: %s | RSSI: %d dBm\n",WiFi.SSID().c_str(),WiFi.RSSI());Serial.print("LAN: http://");Serial.println(WiFi.localIP());}
   if(ap)Serial.println("Konfiguracja AP: http://192.168.4.1/setup");
-  Serial.println("USB: info, setup, close, scan, wifi0 SSID|HASLO, wifi1 SSID|HASLO, wifiapply, N0/N1/N2, bleon, bleoff, bleonly, P1/P0/M0/B50/S50");
+  Serial.println("USB: info, setup, close, scan, wifi0 SSID|HASLO, wifi1 SSID|HASLO, wifiapply, N0/N1/N2, bleon, bleoff, bleonly, pin 12345678, P1/P0/M0/B50/S50");
 }
 void openAP(bool manual){
   if(bleOnly)return;
@@ -265,7 +270,11 @@ void networkTick(){
       activeSlot=WiFi.SSID()==ssid[0]?0:WiFi.SSID()==ssid[1]?1:-1;
       if(activeSlot>=0&&lastGood!=activeSlot){lastGood=activeSlot;prefs.putChar("lastGood",lastGood);}
       publishNetwork();Serial.print("Wi-Fi OK: ");Serial.println(WiFi.SSID());printInfo();
-      if(MDNS.begin(baseName.c_str()))MDNS.addService("http","tcp",80);
+      if(MDNS.begin(baseName.c_str())){
+        MDNS.addService("http","tcp",80);
+        MDNS.addService("sylmazg","tcp",80);
+        MDNS.addServiceTxt("sylmazg","tcp","version","2.1");
+      }
     }
     if(ap&&!manualAP&&(int32_t)(now-apCloseAt)>=0){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);ap=false;}
     return;
@@ -330,6 +339,12 @@ void serialTick(){
         else Serial.println("Format: wifi0 SSID|HASLO (WPA 8-63 znakow)");
       }
       else if(line=="wifiapply"){Serial.println("Restart...");resetAt=millis()+1000;}
+      else if(line.startsWith("pin ")){
+        String requested=line.substring(4);bool valid=requested.length()==8;
+        for(size_t i=0;i<requested.length();i++)if(requested[i]<'0'||requested[i]>'9')valid=false;
+        if(valid){prefs.putString("pin",requested);prefs.putBool("pin21",true);Serial.println("Zapisano kod; restart...");resetAt=millis()+1000;}
+        else Serial.println("Wpisz pin i 8 cyfr");
+      }
       else if(line=="bleoff"||line=="bleon"||line=="bleonly"){
         prefs.putBool("bleAllowed",line!="bleoff");prefs.putBool("bleOnly",line=="bleonly");
         Serial.println("Zapisano tryb radia; restart...");resetAt=millis()+1000;
@@ -342,13 +357,20 @@ void serialTick(){
 void setup(){
   pinMode(A,OUTPUT);pinMode(B,OUTPUT);gpio_set_level(A,0);gpio_set_level(B,0);
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT
+  Serial.setTxTimeoutMs(0); // do not wait for a USB host or serial monitor
+#endif
   prefs.begin("sylmazg",false);
   ssid[0]=prefs.getString("ssid0","");ssid[1]=prefs.getString("ssid1","");
   pass[0]=prefs.getString("pass0","");pass[1]=prefs.getString("pass1","");
   wifiPref=prefs.getUChar("wifiPref",0);if(wifiPref>2)wifiPref=0;
   lastGood=prefs.getChar("lastGood",-1);if(lastGood>1||lastGood< -1)lastGood=-1;
   bleAllowed=prefs.getBool("bleAllowed",true);bleOnly=prefs.getBool("bleOnly",false);
-  pin=prefs.getString("pin","");if(pin.length()!=8){pin=String(10000000u+esp_random()%90000000u);prefs.putString("pin",pin);}
+  // One-time migration to the requested simple local default; can be changed over USB.
+  pin=prefs.getString("pin","");
+  if(!prefs.getBool("pin21",false)||pin.length()!=8){
+    pin="12345678";prefs.putString("pin",pin);prefs.putBool("pin21",true);
+  }
   char id[9];snprintf(id,sizeof(id),"%04X",(unsigned)(ESP.getEfuseMac()&0xffff));apName="Sylmazg-Light-"+String(id);
   state.mode=prefs.getUChar("mode",0);if(state.mode>=MODE_COUNT)state.mode=0;
   state.brightness=constrain(prefs.getUChar("brightness",100),5,100);state.speed=constrain(prefs.getUChar("speed",50),1,100);
@@ -370,6 +392,8 @@ void loop(){
   Command c;while(commands&&xQueueReceive(commands,&c,0)==pdTRUE)dispatch(c.data);
   uint32_t now=millis();
   if(now-infoAt>=1000){infoAt=now;publishNetwork();}
+  static uint32_t bleAt=0;
+  if(bleStarted&&now-bleAt>=75){bleAt=now;refreshBLE();}
   // Let station association finish before starting the second radio.
   if(!bleStarted&&bleAllowed&&(bleOnly||(online&&now-onlineAt>=BLE_DELAY_MS)||(!online&&cycleFailed)))startBLE();
   Levels l=pattern(state,now-startMs);__atomic_store_n(&levels,uint32_t(l.a)|(uint32_t(l.b)<<8),__ATOMIC_RELAXED);

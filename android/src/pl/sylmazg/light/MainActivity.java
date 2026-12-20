@@ -12,6 +12,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.webkit.*;
 import android.view.Window;
 import java.net.*;
@@ -43,12 +45,21 @@ public class MainActivity extends Activity {
     private volatile boolean ready=false;
     private String pin="", pendingPin="";
     private final ArrayDeque<String> queued=new ArrayDeque<>();
-    private int generation=0, stateReads=0;
+    private int generation=0, stateReads=0, authRetries=0;
+    private static final String NSD_TYPE="_sylmazg._tcp.";
+    private NsdManager nsd;
+    private NsdManager.DiscoveryListener discoveryListener;
+    private int nsdEpoch=0;
+    private boolean resolving=false;
+    private volatile boolean discovering=false;
+    private volatile String foundHost="", discoveryMessage="";
     private WebView web;
 
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("pilot",Context.MODE_PRIVATE);
+        if(!prefs.getBoolean("pin21",false))prefs.edit().putString("pin","12345678").putBoolean("pin21",true).apply();
+        nsd=(NsdManager)getSystemService(Context.NSD_SERVICE);
         getWindow().setStatusBarColor(0xff111718);
         getWindow().setNavigationBarColor(0xff111718);
         web=new WebView(this);
@@ -71,7 +82,7 @@ public class MainActivity extends Activity {
         h.postDelayed(this,1200);
     }};
     @Override protected void onDestroy(){
-        h.removeCallbacks(pollTask);disconnect();if(web!=null){web.removeJavascriptInterface("Pilot");web.destroy();}super.onDestroy();
+        h.removeCallbacks(pollTask);stopWifiDiscovery();disconnect();if(web!=null){web.removeJavascriptInterface("Pilot");web.destroy();}super.onDestroy();
     }
     private static String error(String s){try{return new JSONObject().put("error",s).toString();}catch(Exception e){return "{}";}}
     private String http(String host,String cmd){
@@ -103,10 +114,62 @@ public class MainActivity extends Activity {
         }catch(Exception e){return error("Nie znaleziono ESP32. Sprawdź adres i sieć.");}
         finally{if(conn!=null)conn.disconnect();}
     }
+    private void stopWifiDiscovery(){
+        nsdEpoch++;discovering=false;resolving=false;
+        if(nsd!=null&&discoveryListener!=null){
+            try{nsd.stopServiceDiscovery(discoveryListener);}catch(Exception ignored){}
+        }
+        discoveryListener=null;
+    }
+    private void findWifi(){
+        stopWifiDiscovery();foundHost="";discoveryMessage="Szukam sterownika w sieci lokalnej…";
+        if(nsd==null){discoveryMessage="Wykrywanie sieci niedostępne. Wpisz IP.";return;}
+        discovering=true;
+        final int epoch=nsdEpoch;
+        discoveryListener=new NsdManager.DiscoveryListener(){
+            @Override public void onDiscoveryStarted(String type){}
+            @Override public void onDiscoveryStopped(String type){}
+            @Override public void onStartDiscoveryFailed(String type,int code){h.post(()->{
+                if(epoch!=nsdEpoch)return;stopWifiDiscovery();discoveryMessage="Błąd wykrywania ("+code+"). Wpisz IP.";
+            });}
+            @Override public void onStopDiscoveryFailed(String type,int code){}
+            @Override public void onServiceLost(NsdServiceInfo info){}
+            @Override public void onServiceFound(NsdServiceInfo info){h.post(()->{
+                if(epoch!=nsdEpoch||!discovering||resolving)return;
+                resolving=true;
+                try{nsd.resolveService(info,new NsdManager.ResolveListener(){
+                    @Override public void onResolveFailed(NsdServiceInfo service,int code){h.post(()->{
+                        if(epoch==nsdEpoch)resolving=false;
+                    });}
+                    @Override public void onServiceResolved(NsdServiceInfo service){h.post(()->{
+                        if(epoch!=nsdEpoch)return;
+                        resolving=false;
+                        InetAddress addr=null;
+                        if(Build.VERSION.SDK_INT>=34){
+                            for(InetAddress candidate:service.getHostAddresses())if(candidate instanceof Inet4Address){addr=candidate;break;}
+                        }else addr=service.getHost();
+                        if(!(addr instanceof Inet4Address)||!addr.isSiteLocalAddress()||service.getPort()!=80)return;
+                        foundHost=addr.getHostAddress();
+                        discoveryMessage="Znaleziono Sylmazg Light";
+                        stopWifiDiscovery();
+                    });}
+                });}catch(Exception e){resolving=false;}
+            });}
+        };
+        try{nsd.discoverServices(NSD_TYPE,NsdManager.PROTOCOL_DNS_SD,discoveryListener);}
+        catch(Exception e){stopWifiDiscovery();discoveryMessage="Wykrywanie niedostępne. Wpisz IP.";return;}
+        h.postDelayed(()->{if(epoch==nsdEpoch&&discovering){stopWifiDiscovery();discoveryMessage="Nie znaleziono ESP32 w tej sieci. Spróbuj Bluetooth lub wpisz IP.";}},14000);
+    }
     public class Bridge {
         @JavascriptInterface public String savedHost(){return prefs.getString("host","");}
-        @JavascriptInterface public String savedPin(){return prefs.getString("pin","");}
+        @JavascriptInterface public String savedPin(){return prefs.getString("pin","12345678");}
         @JavascriptInterface public String http(String host,String cmd){return MainActivity.this.http(host,cmd);}
+        @JavascriptInterface public void discoverWifi(){h.post(()->findWifi());}
+        @JavascriptInterface public void stopWifi(){h.post(()->stopWifiDiscovery());}
+        @JavascriptInterface public String discoveryPoll(){
+            try{return new JSONObject().put("host",foundHost).put("message",discoveryMessage).put("searching",discovering).toString();}
+            catch(Exception e){return "{}";}
+        }
         @JavascriptInterface public void connectBle(String code){h.post(()->startBle(code));}
         @JavascriptInterface public void stopBle(){h.post(()->{disconnect();message="Nie połączono";});}
         @JavascriptInterface public void bleCommand(String c){h.post(()->{if(!authorized||!c.matches("[PMBSN][0-9]{1,3}"))return;if(pending){if(queued.size()<32)queued.addLast(c);}else write(c);});}
@@ -156,7 +219,7 @@ public class MainActivity extends Activity {
     private void disconnect(){
         generation++;stopScan();BluetoothGatt old=gatt;gatt=null;
         if(old!=null){try{old.disconnect();}catch(Exception ignored){}try{old.close();}catch(Exception ignored){}}
-        command=status=address=network=name1=name2=null;ready=authorized=pending=false;queued.clear();stateReads=0;ip="";snapshot="{}";wifi1=wifi2="";wifiPref=active=0;rssi=-127;namesRead=false;
+        command=status=address=network=name1=name2=null;ready=authorized=pending=false;queued.clear();stateReads=0;authRetries=0;ip="";snapshot="{}";wifi1=wifi2="";wifiPref=active=0;rssi=-127;namesRead=false;
     }
     private int operation=0;
     private void guard(){
@@ -177,7 +240,7 @@ public class MainActivity extends Activity {
         if(link!=gatt)return;
         pending=false;operation++;
         if(result!=BluetoothGatt.GATT_SUCCESS||value==null){disconnect();message="Błąd odpowiedzi Bluetooth";return;}
-        String s=new String(value,StandardCharsets.UTF_8);
+        String s=new String(value,StandardCharsets.UTF_8).trim();
         UUID id=characteristic.getUuid();
         if(id.equals(ADDRESS)){ip=s;if(network!=null)read(network);return;}
         if(id.equals(NETWORK)){
@@ -191,13 +254,23 @@ public class MainActivity extends Activity {
         try{
             String[] v=s.split(",");if(v.length!=5)throw new IOException();
             boolean first=!authorized;
-            if(!"1".equals(v[4])){disconnect();message="Nieprawidłowy kod dostępu";return;}
+            if(!"1".equals(v[4])){
+                if(first&&authRetries++<8){retryStatus();return;}
+                disconnect();message="Nieprawidłowy kod dostępu. Sprawdź kod przez USB: info.";return;
+            }
             snapshot=new JSONObject().put("power",Integer.parseInt(v[0])).put("mode",Integer.parseInt(v[1])).put("brightness",Integer.parseInt(v[2])).put("speed",Integer.parseInt(v[3])).toString();
             authorized=ready=true;message="Połączono";
             if(first){prefs.edit().putString("pin",pin).apply();read(address);}
             else if(!queued.isEmpty()){write(queued.removeFirst());}
             else if(++stateReads%3==0)read(address);
-        }catch(Exception e){disconnect();message="Nieprawidłowa odpowiedź ESP32";}
+        }catch(Exception e){
+            if(!authorized&&authRetries++<8){retryStatus();return;}
+            disconnect();message="Nieprawidłowa odpowiedź ESP32 ("+value.length+" B). Wgraj firmware v2.1.";
+        }
+    }
+    private void retryStatus(){
+        int epoch=generation;pending=true;
+        h.postDelayed(()->{if(epoch==generation&&gatt!=null){pending=false;read(status);}},250);
     }
     private void discover(BluetoothGatt g){try{if(!g.discoverServices())throw new IOException();}catch(Exception e){disconnect();message="Błąd usług BLE";}}
     private final BluetoothGattCallback callbacks=new BluetoothGattCallback(){
