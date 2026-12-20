@@ -6,7 +6,7 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
-#include <esp_timer.h>
+#include <driver/ledc.h>
 #include <esp_random.h>
 #include <esp_wifi.h>
 #include <cstring>
@@ -14,6 +14,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "lighting.h"
+#include "output_pwm.h"
 #include "network_policy.h"
 #include "web_ui.h"
 
@@ -30,9 +31,8 @@ constexpr char IP2_UUID[]="93d86009-8261-484e-a460-8107f637b9b0";
 constexpr char IP_MODE_UUID[]="93d8600a-8261-484e-a460-8107f637b9b0";
 constexpr uint32_t CONNECT_MS=30000, RETRY_MS=45000, LOST_GRACE_MS=2500, BLE_DELAY_MS=15000;
 Settings state={false,0,100,50};
-uint32_t levels=0,stateWord=0,startMs=0,dirtyAt=0;
+uint32_t stateWord=0,startMs=0,dirtyAt=0;
 bool dirty=false;
-esp_timer_handle_t outputTimer=nullptr;
 WebServer web(80);
 Preferences prefs;
 String ssid[2],pass[2],pin,apName;
@@ -64,16 +64,39 @@ bool validCommand(const char* c);
 String stateCSV(bool auth);
 void publishState();
 
-void outputTick(void*) {
-  static bool phase=false;
-  static uint16_t acc[2]={0,0};
-  const uint32_t v=__atomic_load_n(&levels,__ATOMIC_RELAXED);
-  unsigned i=phase?1:0;phase=!phase;
-  unsigned duty=(v>>(8*i))&255;
-  gpio_set_level(A,0);gpio_set_level(B,0);
-  if(!duty){acc[i]=0;return;}
-  acc[i]+=duty;
-  if(acc[i]>=100){acc[i]-=100;gpio_set_level(i==0?A:B,1);}
+// Hardware PWM: no task timer, no CPU-driven polarity switching.
+// Fixed phase slots preserve the previous mean intensity, including modes A/B.
+constexpr ledc_mode_t OUTPUT_SPEED=LEDC_LOW_SPEED_MODE;
+constexpr ledc_channel_t OUTPUT_CHANNELS[2]={LEDC_CHANNEL_0,LEDC_CHANNEL_1};
+void initOutput(){
+  ledc_timer_config_t timer{};
+  timer.speed_mode=OUTPUT_SPEED;
+  timer.duty_resolution=LEDC_TIMER_10_BIT;
+  timer.timer_num=LEDC_TIMER_0;
+  timer.freq_hz=PWM_HZ;
+  timer.clk_cfg=LEDC_AUTO_CLK;
+  ESP_ERROR_CHECK(ledc_timer_config(&timer));
+  for(unsigned i=0;i<2;++i){
+    ledc_channel_config_t channel{};
+    channel.gpio_num=i==0?A:B;
+    channel.speed_mode=OUTPUT_SPEED;
+    channel.channel=OUTPUT_CHANNELS[i];
+    channel.intr_type=LEDC_INTR_DISABLE;
+    channel.timer_sel=LEDC_TIMER_0;
+    channel.duty=0;
+    channel.hpoint=i==0?PWM_HPOINT_A:PWM_HPOINT_B;
+    ESP_ERROR_CHECK(ledc_channel_config(&channel));
+  }
+}
+void setOutput(Levels l){
+  static unsigned previous[2]={0,0};
+  const unsigned next[2]={pwmDuty(l.a),pwmDuty(l.b)};
+  for(unsigned i=0;i<2;++i){
+    if(next[i]==previous[i])continue;
+    ESP_ERROR_CHECK(ledc_set_duty(OUTPUT_SPEED,OUTPUT_CHANNELS[i],next[i]));
+    ESP_ERROR_CHECK(ledc_update_duty(OUTPUT_SPEED,OUTPUT_CHANNELS[i]));
+    previous[i]=next[i];
+  }
 }
 void publishState(){
   uint32_t v=(state.on?1u:0u)|(uint32_t(state.mode)<<8)|(uint32_t(state.brightness)<<16)|(uint32_t(state.speed)<<24);
@@ -122,7 +145,7 @@ String stateJSON(){
   result+=",\"rssi\":"+String(connected?WiFi.RSSI():RSSI_UNKNOWN);
   result+=",\"disconnects\":"+String(disconnects)+",\"lastReason\":"+String(lastDropReason?lastDropReason:__atomic_load_n(&lastReason,__ATOMIC_RELAXED));
   result+=",\"ble\":"+String(bleStarted?1:0)+",\"wifiStatus\":"+jsonQuote(bleOnly?"ble-only":connected?"connected":netPhase==Scanning?"scanning":netPhase==Connecting?"connecting":"waiting");
-  result+=",\"device\":\"sylmazg-light\",\"version\":\"2.2\"}";return result;
+  result+=",\"device\":\"sylmazg-light\",\"version\":\"2.2.1\"}";return result;
 }
 bool validCommand(const char* c){
   if(!c||!c[0]||!c[1])return false;
@@ -136,7 +159,7 @@ void dispatch(const char* c){
   if(!validCommand(c))return;
   int n=atoi(c+1);
   switch(c[0]){
-    case 'P':if(state.on!=(bool)n)startMs=millis();state.on=n;if(!state.on)__atomic_store_n(&levels,0,__ATOMIC_RELAXED);break;
+    case 'P':if(state.on!=(bool)n)startMs=millis();state.on=n;if(!state.on)setOutput({0,0});break;
     case 'M':state.mode=n;startMs=millis();break;
     case 'B':state.brightness=n;break;
     case 'S':state.speed=n;startMs=millis();break;
@@ -207,7 +230,8 @@ void startBLE(){
   Serial.println("Bluetooth LE gotowy");
 }
 void printInfo(){
-  Serial.println("\nSylmazg Light v2.2");
+  Serial.println("\nSylmazg Light v2.2.1");
+  Serial.printf("PWM sprzetowy LEDC: %lu Hz | dwa niepokrywajace sie okna\n",(unsigned long)ledc_get_freq(OUTPUT_SPEED,LEDC_TIMER_0));
   Serial.print("Nazwa BLE/AP: ");Serial.println(apName);
   Serial.print("Kod dostepu (AP i BLE): ");Serial.println(pin);
   Serial.printf("Siec 1: %s | Siec 2: %s | wybor: %s\n",ssid[0].c_str(),ssid[1].c_str(),wifiPref==0?"AUTO":wifiPref==1?"1":"2");
@@ -325,7 +349,7 @@ void networkTick(){
       if(MDNS.begin(baseName.c_str())){
         MDNS.addService("http","tcp",80);
         MDNS.addService("sylmazg","tcp",80);
-        MDNS.addServiceTxt("sylmazg","tcp","version","2.2");
+        MDNS.addServiceTxt("sylmazg","tcp","version","2.2.1");
       }
     }
     if(ap&&!manualAP&&(int32_t)(now-apCloseAt)>=0){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);ap=false;}
@@ -459,8 +483,7 @@ void setup(){
   state.mode=prefs.getUChar("mode",0);if(state.mode>=MODE_COUNT)state.mode=0;
   state.brightness=constrain(prefs.getUChar("brightness",100),5,100);state.speed=constrain(prefs.getUChar("speed",50),1,100);
   publishState();commands=xQueueCreate(12,sizeof(Command));
-  esp_timer_create_args_t args{};args.callback=outputTick;args.dispatch_method=ESP_TIMER_TASK;args.name="light";args.skip_unhandled_events=true;
-  ESP_ERROR_CHECK(esp_timer_create(&args,&outputTimer));ESP_ERROR_CHECK(esp_timer_start_periodic(outputTimer,250));
+  initOutput();
   bootAt=millis();startMs=bootAt;retryAt=bootAt;
   if(!bleOnly){
     WiFi.onEvent([](WiFiEvent_t event,WiFiEventInfo_t info){
@@ -480,8 +503,8 @@ void loop(){
   if(bleStarted&&now-bleAt>=75){bleAt=now;refreshBLE();}
   // Let station association finish before starting the second radio.
   if(!bleStarted&&bleAllowed&&(bleOnly||(online&&now-onlineAt>=BLE_DELAY_MS)||(!online&&cycleFailed)))startBLE();
-  Levels l=pattern(state,now-startMs);__atomic_store_n(&levels,uint32_t(l.a)|(uint32_t(l.b)<<8),__ATOMIC_RELAXED);
+  Levels l=pattern(state,now-startMs);setOutput(l);
   if(dirty&&now-dirtyAt>=2000){prefs.putUChar("mode",state.mode);prefs.putUChar("brightness",state.brightness);prefs.putUChar("speed",state.speed);dirty=false;}
-  if(resetAt&&(int32_t)(now-resetAt)>=0){__atomic_store_n(&levels,0,__ATOMIC_RELAXED);ESP.restart();}
+  if(resetAt&&(int32_t)(now-resetAt)>=0){setOutput({0,0});delay(2);ESP.restart();}
   delay(2);
 }

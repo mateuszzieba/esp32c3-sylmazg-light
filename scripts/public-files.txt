@@ -39,3 +39,6 @@ scripts/update-v21.sh
 scripts/update-v22.sh
 tests/test_lighting.cpp
 tests/test_network.cpp
+firmware/output_pwm.h
+tests/test_pwm.cpp
+scripts/update-v221.sh

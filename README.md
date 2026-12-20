@@ -1,6 +1,14 @@
-# Sylmazg Light v2.2
+# Sylmazg Light — firmware v2.2.1, Android v2.2
 
 DIY controller for two-wire, polarity-reversing 5 V LED strings, based on the ESP32-C3 Super Mini and parallel DRV8833 H-bridges. It provides a local web panel and a native Android pilot supporting both Wi-Fi and Bluetooth LE. No cloud account is required.
+
+## Update v2.2.1 — stable hardware PWM
+
+- Replaces the CPU-driven 250 us polarity timer with one ESP32-C3 LEDC hardware timer at 2 kHz, 10-bit resolution. Fixed, disjoint phase windows for GPIO4/GPIO5 and a two-tick guard preserve independent polarity groups without overlap. PWM keeps running during Wi-Fi/BLE processing; effect timing is still controlled by the main loop.
+- The previous average brightness/power is retained to within PWM rounding and guard time (even A-only/B-only at 100% still use approximately half the period). No new electrical load assumptions. All eleven effects, NVS settings, API and GATT contract remain unchanged; Android v2.2 remains compatible.
+- Close serial monitor, then `bash scripts/update-v221.sh /dev/ttyACM0`. Add `--publish` to push the firmware source update to the existing GitHub repository after flashing. No APK rebuild is required.
+- Verify with USB `info` (hardware PWM frequency). Then compare steady mode and group A/B at 100%, 50%, 10% brightness. Host tests check all 10,201 combinations of PWM duties. Compilation and physical stability still require the actual board.
+- If visible flicker remains, measure the 5 V supply at DRV8833 VM/GND while the lamps are lit, and verify stable voltage/current and module temperature. A multimeter may miss brief dips. Check supply wiring and power rating; do not loop through the laptop USB connector for the full load.
 
 ## Update v2.2 — Wi-Fi reliability and persistent IP suggestions
 
