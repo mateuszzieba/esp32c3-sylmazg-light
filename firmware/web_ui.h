@@ -2,11 +2,11 @@
 #include <Arduino.h>
 static const char WEB_UI[] PROGMEM=R"SLHTML(<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sylmazg Light</title>
 <style>
-:root{color-scheme:dark;--bg:#111718;--surface:#1a2224;--accent:#c8f083;--muted:#a3b2b1;--border:#374246}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4ef;font:16px system-ui,sans-serif}main{max-width:530px;margin:auto;padding:26px 18px 36px}h1{font-size:30px;margin:0 0 7px;letter-spacing:-1px}h2{font-size:16px;margin:0 0 15px}p{line-height:1.5;color:var(--muted);margin:7px 0}section{border:1px solid var(--border);background:var(--surface);padding:17px;border-radius:20px;margin-top:16px}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.spread{justify-content:space-between}.status{font-size:14px;color:var(--muted);overflow-wrap:anywhere}.indicator{width:12px;height:12px;background:#81908e;border-radius:50%;display:inline-block;margin-right:8px}.indicator.live{background:var(--accent);box-shadow:0 0 12px #c8f08655}button,input{font:inherit}button{border:1px solid var(--border);background:#263033;color:#eaf1ec;cursor:pointer;border-radius:13px;padding:12px 14px;min-height:44px}button:active{transform:scale(.98)}button.selected{background:var(--accent);color:#203216;border-color:var(--accent);font-weight:650}button:disabled,input:disabled{opacity:.42;cursor:default}.power{flex:1;font-size:19px;padding:16px 8px}#modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}#modes button{text-align:left;min-height:54px}.range{width:100%;accent-color:var(--accent);margin:13px 0 0}label{font-size:14px;color:var(--muted)}input[type=text],input[type=password]{width:100%;background:#111718;color:#f0f3f0;border:1px solid var(--border);border-radius:11px;padding:12px;margin:6px 0 10px}a{color:var(--accent)}.small{font-size:13px}.hidden{display:none!important}.connection button{flex:1}
+:root{color-scheme:dark;--bg:#111718;--surface:#1a2224;--accent:#c8f083;--muted:#a3b2b1;--border:#374246}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4ef;font:16px system-ui,sans-serif}main{max-width:530px;margin:auto;padding:26px 18px 36px}h1{font-size:30px;margin:0 0 7px;letter-spacing:-1px}h2{font-size:16px;margin:0 0 15px}p{line-height:1.5;color:var(--muted);margin:7px 0}section{border:1px solid var(--border);background:var(--surface);padding:17px;border-radius:20px;margin-top:16px}.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.spread{justify-content:space-between}.status{font-size:14px;color:var(--muted);overflow-wrap:anywhere}.indicator{width:12px;height:12px;background:#81908e;border-radius:50%;display:inline-block;margin-right:8px}.indicator.live{background:var(--accent);box-shadow:0 0 12px #c8f08655}button,input{font:inherit}button{border:1px solid var(--border);background:#263033;color:#eaf1ec;cursor:pointer;border-radius:13px;padding:12px 14px;min-height:44px}button:active{transform:scale(.98)}button.selected{background:var(--accent);color:#203216;border-color:var(--accent);font-weight:650}button:disabled,input:disabled{opacity:.42;cursor:default}.power{flex:1;font-size:19px;padding:16px 8px}#modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}#modes button{text-align:left;min-height:54px}.range{width:100%;accent-color:var(--accent);margin:13px 0 0}label{font-size:14px;color:var(--muted)}input[type=text],input[type=password]{width:100%;background:#111718;color:#f0f3f0;border:1px solid var(--border);border-radius:11px;padding:12px;margin:6px 0 10px}a{color:var(--accent)}.small{font-size:13px}.hidden{display:none!important}.connection button{flex:1}.suggestion{width:100%;margin-bottom:7px;text-align:left;overflow-wrap:anywhere;display:block}.suggestion b{display:block;color:#edf4ef;font-size:17px}.suggestion small{display:block;color:var(--muted);margin-top:4px}
 </style></head><body><main>
 <h1>Sylmazg Light</h1><div class="status"><span class="indicator" id="dot"></span><span id="status">Łączenie…</span></div>
 <section id="native" class="hidden"><h2>Połączenie</h2><div class="row connection"><button id="wifi" class="selected">Wi-Fi</button><button id="ble">Bluetooth</button></div><div id="wifiOptions" style="margin-top:14px"><label for="host">Adres ESP32 w sieci</label><input id="host" type="text" placeholder="sylmazg-light.local"><div class="row"><button id="findWifi">Szukaj w sieci</button><button id="connectWifi">Połącz z adresem IP</button></div></div><div id="bleOptions" class="hidden" style="margin-top:14px"><label for="pin">Kod z monitora USB (8 cyfr)</label><input id="pin" type="password" maxlength="8" inputmode="numeric" placeholder="Kod dostępu"><div class="row"><button id="connectBle">Znajdź i połącz</button><button id="showPin" type="button">Pokaż kod</button></div><p class="small">Kod można sprawdzić w monitorze USB poleceniem info.</p><p class="small" id="bleip"></p></div></section>
-<section id="networkPanel"><h2>Sieć sterownika</h2><p id="actualNet" style="color:#edf4ef">Brak danych</p><p id="signal" class="small"></p><p id="diag" class="small"></p><div class="row connection" style="margin-top:13px"><button data-cmd="N0" id="netAuto">Auto</button><button data-cmd="N1" id="net1">Sieć 1</button><button data-cmd="N2" id="net2">Sieć 2</button></div><p id="switchHint" class="small">Auto wybiera silniejszy router przy łączeniu. Ręczna zmiana może zmienić adres IP.</p></section>
+<section id="networkPanel"><h2>Sieć sterownika</h2><p id="actualNet" style="color:#edf4ef">Brak danych</p><p id="signal" class="small"></p><p id="diag" class="small"></p><div class="row connection" style="margin-top:13px"><button data-cmd="N0" id="netAuto">Auto</button><button data-cmd="N1" id="net1">Sieć 1</button><button data-cmd="N2" id="net2">Sieć 2</button></div><p id="switchHint" class="small">Auto wybiera silniejszy router przy łączeniu. Każdy router może mieć własny adres IP.</p><div style="margin-top:16px"><h2>Proponowane adresy IP</h2><div id="suggestions"></div><p id="ipHint" class="small">Adres DHCP pozostaje stały tylko przy rezerwacji w routerze. Opcjonalne IP statyczne ustawisz przez USB.</p></div></section>
 <section><div class="row spread"><h2>Zasilanie</h2><span id="powerLabel" class="status">—</span></div><div class="row"><button id="on" class="power" data-cmd="P1">Włącz</button><button id="off" class="power" data-cmd="P0">Wyłącz</button></div></section>
 <section><h2>Efekt świetlny</h2><div id="modes"></div></section>
 <section><div class="row spread"><label for="brightness">Jasność</label><strong id="bv">100%</strong></div><input id="brightness" class="range" type="range" min="5" max="100" value="100"><div class="row spread" style="margin-top:20px"><label for="speed">Szybkość efektu</label><strong id="sv">50%</strong></div><input id="speed" class="range" type="range" min="1" max="100" value="50"></section>
@@ -14,12 +14,48 @@ static const char WEB_UI[] PROGMEM=R"SLHTML(<!doctype html><html lang="pl"><head
 </main><script>
 const $=id=>document.getElementById(id);
 const modes=['Stałe','Płynne pulsowanie','Fala','Sekwencja','Naprzemienne rozjaśnianie','Miganie','Wyraźne migotanie','Kombinacja','Naprzemienne miganie','Grupa A','Grupa B'];
-const native=typeof Pilot!=='undefined';let transport='wifi', busy=false, ready=false, wifiActive=false, drag=false, queuedCommands=[];let lastNetwork={};let appliedHost='',nextDiscoveryAt=0;
+const native=typeof Pilot!=='undefined';let transport='wifi', busy=false, ready=false, wifiActive=false, drag=false, queuedCommands=[];let lastNetwork={};let appliedHost='',nextDiscoveryAt=0;let savedSuggestions=[],renderedSuggestions='';
 const mb=modes.map((name,i)=>{const b=document.createElement('button');b.textContent=name;b.dataset.cmd='M'+i;$('modes').appendChild(b);return b;});
 function status(t,ok=false){$('status').textContent=t;$('dot').classList.toggle('live',ok);ready=ok;if(!ok&&lastNetwork.active)$('actualNet').textContent='Ostatnia dostępna sieć: '+(lastNetwork.ssid||(Number(lastNetwork.active)===1?lastNetwork.wifi1:lastNetwork.wifi2)||'—');document.querySelectorAll('[data-cmd],.range').forEach(x=>x.disabled=!ok);$('net1').disabled=!ok||!lastNetwork.wifi1;$('net2').disabled=!ok||!lastNetwork.wifi2;}
+function validLocalIP(x){return typeof x==='string'&&/^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3})$/.test(x)&&x.split('.').every(n=>Number(n)>=0&&Number(n)<=255);}
+function connectHost(ip){
+ if(!native||!validLocalIP(ip))return;
+ if(transport!=='wifi')select('wifi');appliedHost=parse(Pilot.discoveryPoll()).host||'';Pilot.stopWifi();
+ $('host').value=ip;wifiActive=true;nextDiscoveryAt=Date.now()+18000;status('Łączenie z '+ip+'…');request();
+}
+function renderSuggestions(){
+ let rows=savedSuggestions.filter(x=>validLocalIP(x.ip)).slice(0,4);
+ if(native){const last=Pilot.savedHost(),manual=Pilot.savedManualHost();if(validLocalIP(last)&&!rows.some(x=>x.ip===last))rows.push({ip:last,name:'Ostatnie połączenie',mode:''});if(validLocalIP(manual)&&!rows.some(x=>x.ip===manual))rows.push({ip:manual,name:'Wpisany ręcznie – do sprawdzenia',mode:''});}
+ const key=JSON.stringify(rows);
+ if(key===renderedSuggestions)return;renderedSuggestions=key;
+ $('suggestions').replaceChildren();
+ if(!rows.length){const p=document.createElement('p');p.className='small';p.textContent='Adresy pojawią się po pierwszym odczycie z urządzenia przez Wi-Fi lub Bluetooth.';$('suggestions').appendChild(p);return;}
+ rows.forEach(x=>{
+   const el=document.createElement(native?'button':'div');el.className='suggestion';const title=document.createElement('b');title.textContent=x.ip;
+   const sub=document.createElement('small');sub.textContent=x.name+(x.mode==='static'?' · statyczny':x.mode==='dhcp'?' · DHCP / rezerwacja':'');
+   el.append(title,sub);if(native)el.onclick=()=>connectHost(x.ip);$('suggestions').appendChild(el);
+ });
+}
+function rememberSuggestions(s){
+ const rows=[];
+ for(let i=1;i<=2;i++){
+   let previous=savedSuggestions.find(x=>x.slot===i);let ip=s['ip'+i],name=s['wifi'+i]||(previous&&previous.name)||'Sieć '+i,mode=s['ipMode'+i]||(previous&&previous.mode)||'';
+   if(!validLocalIP(ip)&&Number(s.active)===i&&validLocalIP(s.ip))ip=s.ip;
+   if(!validLocalIP(ip)){
+     if(previous&&previous.name===name&&validLocalIP(previous.ip))ip=previous.ip;
+   }
+   if(validLocalIP(ip))rows.push({ip,name,mode,slot:i});
+ }
+ if(rows.length){
+   // During a BLE read sequence some names/addresses have not yet arrived; retain known data.
+   savedSuggestions=rows;
+   if(native)Pilot.saveSuggestions(JSON.stringify(savedSuggestions));
+ }
+ renderSuggestions();
+}
 function network(s){
  if(typeof s.wifiPref==='undefined')return;
- lastNetwork=s;
+ lastNetwork=s;rememberSuggestions(s);
  const active=Number(s.active)||0;
  const name=s.ssid||(active===1?s.wifi1:active===2?s.wifi2:'');
  $('actualNet').textContent=name?'Połączono: '+name:'Brak połączenia z routerem';
@@ -60,7 +96,7 @@ document.querySelectorAll('[data-cmd]').forEach(x=>x.onclick=()=>{
  request(cmd);
 });
 [['brightness','bv','B'],['speed','sv','S']].forEach(([id,label,p])=>{$(id).oninput=()=>{drag=true;$(label).textContent=$(id).value+'%';};$(id).onchange=()=>{drag=false;request(p+$(id).value);};$(id).onblur=()=>{drag=false;};});
-status('Łączenie…');if(native){$('native').classList.remove('hidden');$('setupLink').classList.add('hidden');$('host').value=Pilot.savedHost()||'';$('pin').value=Pilot.savedPin();$('wifi').onclick=()=>select('wifi');$('ble').onclick=()=>select('ble');$('findWifi').onclick=()=>findWifi(false);$('connectWifi').onclick=()=>{appliedHost=parse(Pilot.discoveryPoll()).host||'';Pilot.stopWifi();wifiActive=true;nextDiscoveryAt=Date.now()+18000;status('Łączenie z Wi-Fi…');request();};$('connectBle').onclick=()=>{status('Skanowanie Bluetooth…');Pilot.connectBle($('pin').value.trim());};$('showPin').onclick=()=>{const show=$('pin').type==='password';$('pin').type=show?'text':'password';$('showPin').textContent=show?'Ukryj kod':'Pokaż kod';};findWifi(true);}else request();
+status('Łączenie…');if(native){try{let initial=parse(Pilot.savedSuggestions());if(Array.isArray(initial))savedSuggestions=initial;}catch(e){}renderSuggestions();$('native').classList.remove('hidden');$('setupLink').classList.add('hidden');$('host').value=Pilot.savedHost()||Pilot.savedManualHost()||'';$('pin').value=Pilot.savedPin();$('wifi').onclick=()=>select('wifi');$('ble').onclick=()=>select('ble');$('findWifi').onclick=()=>findWifi(false);$('connectWifi').onclick=()=>{let entered=$('host').value.trim();if(validLocalIP(entered)){Pilot.saveManualHost(entered);renderSuggestions();}appliedHost=parse(Pilot.discoveryPoll()).host||'';Pilot.stopWifi();wifiActive=true;nextDiscoveryAt=Date.now()+18000;status('Łączenie z Wi-Fi…');request();};$('connectBle').onclick=()=>{status('Skanowanie Bluetooth…');Pilot.connectBle($('pin').value.trim());};$('showPin').onclick=()=>{const show=$('pin').type==='password';$('pin').type=show?'text':'password';$('showPin').textContent=show?'Ukryj kod':'Pokaż kod';};findWifi(true);}else{renderSuggestions();request();}
 setInterval(()=>{discoveryTick();if(!drag)request();},1500);
 </script></body></html>
 )SLHTML";

@@ -30,18 +30,21 @@ public class MainActivity extends Activity {
     private static final UUID NETWORK = UUID.fromString("93d86005-8261-484e-a460-8107f637b9b0");
     private static final UUID NAME1 = UUID.fromString("93d86006-8261-484e-a460-8107f637b9b0");
     private static final UUID NAME2 = UUID.fromString("93d86007-8261-484e-a460-8107f637b9b0");
+    private static final UUID IP1 = UUID.fromString("93d86008-8261-484e-a460-8107f637b9b0");
+    private static final UUID IP2 = UUID.fromString("93d86009-8261-484e-a460-8107f637b9b0");
+    private static final UUID IPMODE = UUID.fromString("93d8600a-8261-484e-a460-8107f637b9b0");
     private final Handler h=new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private BluetoothLeScanner scanner;
     private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic command, status, address, network, name1, name2;
+    private BluetoothGattCharacteristic command, status, address, network, name1, name2, ip1Char, ip2Char, ipModeChar;
     private boolean scanning, pending, authorized;
     private volatile String message="Nie połączono";
     private volatile String ip="";
     private volatile String snapshot="{}";
-    private volatile String wifi1="", wifi2="";
+    private volatile String wifi1="", wifi2="", ip1="", ip2="", ipMode1="dhcp", ipMode2="dhcp";
     private volatile int wifiPref=0, active=0, rssi=-127;
-    private boolean namesRead=false;
+    private volatile boolean namesRead=false;
     private volatile boolean ready=false;
     private String pin="", pendingPin="";
     private final ArrayDeque<String> queued=new ArrayDeque<>();
@@ -162,6 +165,14 @@ public class MainActivity extends Activity {
     }
     public class Bridge {
         @JavascriptInterface public String savedHost(){return prefs.getString("host","");}
+        @JavascriptInterface public String savedSuggestions(){return prefs.getString("suggestions","[]");}
+        @JavascriptInterface public String savedManualHost(){return prefs.getString("manualHost","");}
+        @JavascriptInterface public void saveManualHost(String host){
+            if(host!=null&&host.matches("[0-9.]{7,15}"))prefs.edit().putString("manualHost",host).apply();
+        }
+        @JavascriptInterface public void saveSuggestions(String json){
+            if(json!=null&&json.length()<=2048&&!json.equals(prefs.getString("suggestions","[]")))prefs.edit().putString("suggestions",json).apply();
+        }
         @JavascriptInterface public String savedPin(){return prefs.getString("pin","12345678");}
         @JavascriptInterface public String http(String host,String cmd){return MainActivity.this.http(host,cmd);}
         @JavascriptInterface public void discoverWifi(){h.post(()->findWifi());}
@@ -177,6 +188,7 @@ public class MainActivity extends Activity {
             try{
                 JSONObject state=new JSONObject(snapshot);
                 state.put("wifiPref",wifiPref).put("active",active).put("rssi",rssi).put("wifi1",wifi1).put("wifi2",wifi2).put("ip",ip.equals("none")?"":ip);
+                if(ip1Char!=null&&ip2Char!=null&&namesRead)state.put("ip1",ip1).put("ip2",ip2).put("ipMode1",ipMode1).put("ipMode2",ipMode2);
                 return new JSONObject().put("ready",ready).put("message",message).put("ip",ip).put("state",state).toString();
             }
             catch(Exception e){return "{}";}
@@ -219,7 +231,7 @@ public class MainActivity extends Activity {
     private void disconnect(){
         generation++;stopScan();BluetoothGatt old=gatt;gatt=null;
         if(old!=null){try{old.disconnect();}catch(Exception ignored){}try{old.close();}catch(Exception ignored){}}
-        command=status=address=network=name1=name2=null;ready=authorized=pending=false;queued.clear();stateReads=0;authRetries=0;ip="";snapshot="{}";wifi1=wifi2="";wifiPref=active=0;rssi=-127;namesRead=false;
+        command=status=address=network=name1=name2=ip1Char=ip2Char=ipModeChar=null;ready=authorized=pending=false;queued.clear();stateReads=0;authRetries=0;ip="";snapshot="{}";wifi1=wifi2=ip1=ip2="";ipMode1=ipMode2="dhcp";wifiPref=active=0;rssi=-127;namesRead=false;
     }
     private int operation=0;
     private void guard(){
@@ -246,11 +258,14 @@ public class MainActivity extends Activity {
         if(id.equals(NETWORK)){
             try{String[] values=s.split(",");wifiPref=Integer.parseInt(values[0]);active=Integer.parseInt(values[1]);rssi=Integer.parseInt(values[2]);}
             catch(Exception e){wifiPref=active=0;rssi=-127;}
-            if(!namesRead&&name1!=null)read(name1);
+            if(!namesRead&&name1!=null)read(name1);else if(ip1Char!=null)read(ip1Char);
             return;
         }
         if(id.equals(NAME1)){wifi1=s.equals("-")?"":s;if(name2!=null)read(name2);return;}
-        if(id.equals(NAME2)){wifi2=s.equals("-")?"":s;namesRead=true;return;}
+        if(id.equals(NAME2)){wifi2=s.equals("-")?"":s;namesRead=true;if(ip1Char!=null)read(ip1Char);return;}
+        if(id.equals(IP1)){ip1=s.equals("-")||s.equals("locked")?"":s;if(ip2Char!=null)read(ip2Char);return;}
+        if(id.equals(IP2)){ip2=s.equals("-")||s.equals("locked")?"":s;if(ipModeChar!=null)read(ipModeChar);return;}
+        if(id.equals(IPMODE)){String[] v=s.split(",");if(v.length==2){ipMode1="1".equals(v[0])?"static":"dhcp";ipMode2="1".equals(v[1])?"static":"dhcp";}return;}
         try{
             String[] v=s.split(",");if(v.length!=5)throw new IOException();
             boolean first=!authorized;
@@ -265,7 +280,7 @@ public class MainActivity extends Activity {
             else if(++stateReads%3==0)read(address);
         }catch(Exception e){
             if(!authorized&&authRetries++<8){retryStatus();return;}
-            disconnect();message="Nieprawidłowa odpowiedź ESP32 ("+value.length+" B). Wgraj firmware v2.1.";
+            disconnect();message="Nieprawidłowa odpowiedź ESP32 ("+value.length+" B). Wgraj aktualne firmware v2.2.";
         }
     }
     private void retryStatus(){
@@ -284,7 +299,7 @@ public class MainActivity extends Activity {
             if(g!=gatt)return;
             BluetoothGattService svc=g.getService(SERVICE);
             if(s!=BluetoothGatt.GATT_SUCCESS||svc==null){disconnect();message="Nie znaleziono usługi Sylmazg";return;}
-            command=svc.getCharacteristic(COMMAND);status=svc.getCharacteristic(STATUS);address=svc.getCharacteristic(ADDRESS);network=svc.getCharacteristic(NETWORK);name1=svc.getCharacteristic(NAME1);name2=svc.getCharacteristic(NAME2);
+            command=svc.getCharacteristic(COMMAND);status=svc.getCharacteristic(STATUS);address=svc.getCharacteristic(ADDRESS);network=svc.getCharacteristic(NETWORK);name1=svc.getCharacteristic(NAME1);name2=svc.getCharacteristic(NAME2);ip1Char=svc.getCharacteristic(IP1);ip2Char=svc.getCharacteristic(IP2);ipModeChar=svc.getCharacteristic(IPMODE);
             if(command==null||status==null||address==null){disconnect();message="Niezgodna wersja firmware";return;}
             write("K"+pin);
         });}

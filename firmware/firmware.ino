@@ -25,6 +25,9 @@ constexpr char ADDRESS_UUID[]="93d86004-8261-484e-a460-8107f637b9b0";
 constexpr char NETWORK_UUID[]="93d86005-8261-484e-a460-8107f637b9b0";
 constexpr char SSID1_UUID[]="93d86006-8261-484e-a460-8107f637b9b0";
 constexpr char SSID2_UUID[]="93d86007-8261-484e-a460-8107f637b9b0";
+constexpr char IP1_UUID[]="93d86008-8261-484e-a460-8107f637b9b0";
+constexpr char IP2_UUID[]="93d86009-8261-484e-a460-8107f637b9b0";
+constexpr char IP_MODE_UUID[]="93d8600a-8261-484e-a460-8107f637b9b0";
 constexpr uint32_t CONNECT_MS=30000, RETRY_MS=45000, LOST_GRACE_MS=2500, BLE_DELAY_MS=15000;
 Settings state={false,0,100,50};
 uint32_t levels=0,stateWord=0,startMs=0,dirtyAt=0;
@@ -33,6 +36,9 @@ esp_timer_handle_t outputTimer=nullptr;
 WebServer web(80);
 Preferences prefs;
 String ssid[2],pass[2],pin,apName;
+String knownIP[2], fixedIP[2], fixedGateway[2], fixedMask[2];
+bool staticApplied=false;
+
 const String baseName="sylmazg-light";
 enum NetPhase:uint8_t {Idle,Scanning,Connecting};
 NetPhase netPhase=Idle;
@@ -45,7 +51,7 @@ uint32_t wifiAt=0,retryAt=0,apCloseAt=0,resetAt=0,switchAt=0,lostAt=0,onlineAt=0
 uint32_t disconnects=0,lastReason=0,lastDropReason=0;
 QueueHandle_t commands=nullptr;
 bool bleAuth=false;
-BLECharacteristic *bleStatus=nullptr,*bleAddress=nullptr,*bleNetwork=nullptr,*bleName1=nullptr,*bleName2=nullptr;
+BLECharacteristic *bleStatus=nullptr,*bleAddress=nullptr,*bleNetwork=nullptr,*bleName1=nullptr,*bleName2=nullptr,*bleIP1=nullptr,*bleIP2=nullptr,*bleIPMode=nullptr;
 struct Command {char data[20];};
 uint32_t ipWord=0,netWord=0; // atomic snapshots read by BLE callback
 void publishNetwork();
@@ -95,6 +101,12 @@ void publishNetwork(){
   __atomic_store_n(&netWord,v,__ATOMIC_RELAXED);
   __atomic_store_n(&ipWord,connected?(uint32_t)WiFi.localIP():0u,__ATOMIC_RELAXED);
 }
+String suggestedIP(int slot){return fixedIP[slot].length()?fixedIP[slot]:knownIP[slot];}
+const char* ipMode(int slot){return fixedIP[slot].length()?"static":"dhcp";}
+const char* ipKey(int slot){return slot==0?"staticIP0":"staticIP1";}
+const char* gwKey(int slot){return slot==0?"gateway0":"gateway1";}
+const char* maskKey(int slot){return slot==0?"mask0":"mask1";}
+const char* knownKey(int slot){return slot==0?"lastIp0":"lastIp1";}
 String stateJSON(){
   bool connected=!bleOnly&&WiFi.status()==WL_CONNECTED;
   String result="{\"power\":"+String(state.on?1:0)+",\"mode\":"+String(state.mode)+",\"brightness\":"+String(state.brightness)+",\"speed\":"+String(state.speed);
@@ -102,10 +114,15 @@ String stateJSON(){
   result+=",\"ssid\":"+jsonQuote(connected?WiFi.SSID():String(""));
   result+=",\"wifi1\":"+jsonQuote(ssid[0])+",\"wifi2\":"+jsonQuote(ssid[1]);
   result+=",\"ip\":"+jsonQuote(connected?WiFi.localIP().toString():String(""));
+  result+=",\"ip1\":"+jsonQuote(suggestedIP(0))+",\"ip2\":"+jsonQuote(suggestedIP(1));
+  result+=",\"ipMode1\":"+jsonQuote(ipMode(0))+",\"ipMode2\":"+jsonQuote(ipMode(1));
+  result+=",\"gateway\":"+jsonQuote(connected?WiFi.gatewayIP().toString():String(""));
+  result+=",\"mask\":"+jsonQuote(connected?WiFi.subnetMask().toString():String(""));
+  result+=",\"mac\":"+jsonQuote(WiFi.macAddress());
   result+=",\"rssi\":"+String(connected?WiFi.RSSI():RSSI_UNKNOWN);
   result+=",\"disconnects\":"+String(disconnects)+",\"lastReason\":"+String(lastDropReason?lastDropReason:__atomic_load_n(&lastReason,__ATOMIC_RELAXED));
   result+=",\"ble\":"+String(bleStarted?1:0)+",\"wifiStatus\":"+jsonQuote(bleOnly?"ble-only":connected?"connected":netPhase==Scanning?"scanning":netPhase==Connecting?"connecting":"waiting");
-  result+=",\"device\":\"sylmazg-light\",\"version\":\"2.1\"}";return result;
+  result+=",\"device\":\"sylmazg-light\",\"version\":\"2.2\"}";return result;
 }
 bool validCommand(const char* c){
   if(!c||!c[0]||!c[1])return false;
@@ -151,7 +168,7 @@ void setBLEValue(BLECharacteristic* c,const String& v,String& previous){
 }
 void refreshBLE(){
   if(!bleStarted)return;
-  static String cachedStatus,cachedIp,cachedNetwork,cachedName1,cachedName2;
+  static String cachedStatus,cachedIp,cachedNetwork,cachedName1,cachedName2,cachedIP1,cachedIP2,cachedMode;
   bool auth=__atomic_load_n(&bleAuth,__ATOMIC_RELAXED);
   uint32_t a=__atomic_load_n(&ipWord,__ATOMIC_RELAXED);
   uint32_t n=__atomic_load_n(&netWord,__ATOMIC_RELAXED);
@@ -161,6 +178,11 @@ void refreshBLE(){
   setBLEValue(bleNetwork,auth?networkValue:String("locked"),cachedNetwork);
   setBLEValue(bleName1,auth?(ssid[0].length()?ssid[0]:String("-")):String("locked"),cachedName1);
   setBLEValue(bleName2,auth?(ssid[1].length()?ssid[1]:String("-")):String("locked"),cachedName2);
+  String p1=suggestedIP(0),p2=suggestedIP(1);
+  setBLEValue(bleIP1,auth?(p1.length()?p1:String("-")):String("locked"),cachedIP1);
+  setBLEValue(bleIP2,auth?(p2.length()?p2:String("-")):String("locked"),cachedIP2);
+  String modes=String(fixedIP[0].length()?1:0)+","+String(fixedIP[1].length()?1:0);
+  setBLEValue(bleIPMode,auth?modes:String("locked"),cachedMode);
 }
 void startBLE(){
   if(bleStarted||!commands||!bleAllowed)return;
@@ -174,6 +196,9 @@ void startBLE(){
   bleNetwork=service->createCharacteristic(NETWORK_UUID,BLECharacteristic::PROPERTY_READ);
   bleName1=service->createCharacteristic(SSID1_UUID,BLECharacteristic::PROPERTY_READ);
   bleName2=service->createCharacteristic(SSID2_UUID,BLECharacteristic::PROPERTY_READ);
+  bleIP1=service->createCharacteristic(IP1_UUID,BLECharacteristic::PROPERTY_READ);
+  bleIP2=service->createCharacteristic(IP2_UUID,BLECharacteristic::PROPERTY_READ);
+  bleIPMode=service->createCharacteristic(IP_MODE_UUID,BLECharacteristic::PROPERTY_READ);
   control->setCallbacks(new CommandCallbacks());
   bleStarted=true;
   refreshBLE(); // initialize before clients can read
@@ -182,20 +207,22 @@ void startBLE(){
   Serial.println("Bluetooth LE gotowy");
 }
 void printInfo(){
-  Serial.println("\nSylmazg Light v2.1");
+  Serial.println("\nSylmazg Light v2.2");
   Serial.print("Nazwa BLE/AP: ");Serial.println(apName);
   Serial.print("Kod dostepu (AP i BLE): ");Serial.println(pin);
   Serial.printf("Siec 1: %s | Siec 2: %s | wybor: %s\n",ssid[0].c_str(),ssid[1].c_str(),wifiPref==0?"AUTO":wifiPref==1?"1":"2");
+  Serial.printf("Sugerowane IP: siec1=%s (%s), siec2=%s (%s)\n",suggestedIP(0).c_str(),ipMode(0),suggestedIP(1).c_str(),ipMode(1));
+  Serial.printf("MAC Wi-Fi: %s | moc TX: 8.5 dBm\n",WiFi.macAddress().c_str());
   Serial.printf("BLE: %s | rozlaczenia: %lu | przyczyna: %lu\n",bleStarted?"gotowy":bleAllowed?"oczekuje":"wylaczony",(unsigned long)disconnects,(unsigned long)__atomic_load_n(&lastReason,__ATOMIC_RELAXED));
-  if(WiFi.status()==WL_CONNECTED){Serial.printf("Wi-Fi: %s | RSSI: %d dBm\n",WiFi.SSID().c_str(),WiFi.RSSI());Serial.print("LAN: http://");Serial.println(WiFi.localIP());}
+  if(WiFi.status()==WL_CONNECTED){Serial.printf("Wi-Fi: %s | RSSI: %d dBm\n",WiFi.SSID().c_str(),WiFi.RSSI());Serial.print("LAN: http://");Serial.println(WiFi.localIP());Serial.printf("Brama: %s | maska: %s\n",WiFi.gatewayIP().toString().c_str(),WiFi.subnetMask().toString().c_str());}
   if(ap)Serial.println("Konfiguracja AP: http://192.168.4.1/setup");
-  Serial.println("USB: info, setup, close, scan, wifi0 SSID|HASLO, wifi1 SSID|HASLO, wifiapply, N0/N1/N2, bleon, bleoff, bleonly, pin 12345678, P1/P0/M0/B50/S50");
+  Serial.println("USB: info, setup, close, scan, wifi0 SSID|HASLO, wifi1 SSID|HASLO, wifiapply, N0/N1/N2, bleon, bleoff, bleonly, pin 12345678, ip0/ip1 IP|BRAMA|MASKA lub dhcp, hint0/hint1 IP, P1/P0/M0/B50/S50");
 }
 void openAP(bool manual){
   if(bleOnly)return;
   if(manual)manualAP=true;
   if(ap)return;
-  WiFi.mode(WIFI_AP_STA);WiFi.setSleep(false);
+  WiFi.mode(WIFI_AP_STA);WiFi.setSleep(false);WiFi.setTxPower(WIFI_POWER_8_5dBm);
   ap=WiFi.softAP(apName.c_str(),pin.c_str());
   if(ap){Serial.println("AP konfiguracji uruchomiony");printInfo();}
   else Serial.println("Nie udalo sie uruchomic AP");
@@ -207,13 +234,34 @@ void clearLink(){
   if(online){online=false;MDNS.end();}
   activeSlot=-1;lostAt=0;__atomic_store_n(&ipWord,0,__ATOMIC_RELAXED);
 }
+bool applyIPConfig(int slot){
+  if(fixedIP[slot].length()){
+    IPAddress addr,gw,mask;
+    if(!validStaticIPv4(fixedIP[slot].c_str(),fixedGateway[slot].c_str(),fixedMask[slot].c_str()))return false;
+    if(!addr.fromString(fixedIP[slot].c_str())||!gw.fromString(fixedGateway[slot].c_str())||!mask.fromString(fixedMask[slot].c_str()))return false;
+    // Set DNS to the router. No external DNS needed by the local controller.
+    if(!WiFi.config(addr,gw,mask,gw))return false;
+    staticApplied=true;Serial.printf("IP statyczne: %s\n",fixedIP[slot].c_str());return true;
+  }
+  if(staticApplied){
+    IPAddress zero((uint32_t)0);
+    if(!WiFi.config(zero,zero,zero,zero))return false;
+    staticApplied=false;
+  }
+  return true;
+}
 void startAttempt(int index){
   if(index<0)return;
   candidate=index;netPhase=Connecting;
   // Disconnect the previous attempt before changing station credentials.
   WiFi.disconnect(false,false);delay(500);
-  WiFi.mode(ap?WIFI_AP_STA:WIFI_STA);WiFi.setSleep(false);WiFi.setAutoReconnect(false);
+  WiFi.mode(ap?WIFI_AP_STA:WIFI_STA);WiFi.setSleep(false);WiFi.setTxPower(WIFI_POWER_8_5dBm);WiFi.setAutoReconnect(false);
   wifiAt=millis();
+  if(!applyIPConfig(index)){
+    Serial.println("Nieprawidlowa konfiguracja IP; uzyj USB ip0 dhcp lub ip1 dhcp.");
+    // Do not silently use IP from a different router profile.
+    wifiAt=millis()-CONNECT_MS;return;
+  }
   WiFi.begin(ssid[index].c_str(),pass[index].c_str());
   Serial.printf("Laczenie z siecia %d: %s\n",index+1,ssid[index].c_str());
 }
@@ -233,7 +281,7 @@ void startCycle(){
   // Manual preference does not require scanning; AUTO scans only offline.
   if(wifiPref!=0){pickNetworks();return;}
   WiFi.disconnect(false,false);delay(500);
-  WiFi.mode(ap?WIFI_AP_STA:WIFI_STA);WiFi.setSleep(false);
+  WiFi.mode(ap?WIFI_AP_STA:WIFI_STA);WiFi.setSleep(false);WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.scanDelete();netPhase=Scanning;wifiAt=millis();scanPass=1;
   int r=WiFi.scanNetworks(true,false);
   Serial.println("AUTO: skan sieci 2,4 GHz...");
@@ -269,11 +317,15 @@ void networkTick(){
       online=true;netPhase=Idle;cycleFailed=false;onlineAt=now;apCloseAt=now+8000;
       activeSlot=WiFi.SSID()==ssid[0]?0:WiFi.SSID()==ssid[1]?1:-1;
       if(activeSlot>=0&&lastGood!=activeSlot){lastGood=activeSlot;prefs.putChar("lastGood",lastGood);}
+      if(activeSlot>=0){
+        String addr=WiFi.localIP().toString();
+        if(knownIP[activeSlot]!=addr){knownIP[activeSlot]=addr;prefs.putString(knownKey(activeSlot),addr);}
+      }
       publishNetwork();Serial.print("Wi-Fi OK: ");Serial.println(WiFi.SSID());printInfo();
       if(MDNS.begin(baseName.c_str())){
         MDNS.addService("http","tcp",80);
         MDNS.addService("sylmazg","tcp",80);
-        MDNS.addServiceTxt("sylmazg","tcp","version","2.1");
+        MDNS.addServiceTxt("sylmazg","tcp","version","2.2");
       }
     }
     if(ap&&!manualAP&&(int32_t)(now-apCloseAt)>=0){WiFi.softAPdisconnect(true);WiFi.mode(WIFI_STA);ap=false;}
@@ -303,7 +355,11 @@ void networkTick(){
 bool fromAP(){return ap&&web.client().localIP()==WiFi.softAPIP();}
 bool saveRouter(int slot,const String& net,const String& password){
   if(net.length()>32||password.length()>63||(net.length()&&password.length()<8))return false;
-  prefs.putString(slot==0?"ssid0":"ssid1",net);prefs.putString(slot==0?"pass0":"pass1",password);return true;
+  const char* key=slot==0?"ssid0":"ssid1";
+  if(prefs.getString(key,"")!=net){
+    prefs.remove(ipKey(slot));prefs.remove(gwKey(slot));prefs.remove(maskKey(slot));prefs.remove(knownKey(slot));
+  }
+  prefs.putString(key,net);prefs.putString(slot==0?"pass0":"pass1",password);return true;
 }
 void beginWeb(){
   const char* headers[]={"X-Light-Control"};web.collectHeaders(headers,1);
@@ -339,6 +395,28 @@ void serialTick(){
         else Serial.println("Format: wifi0 SSID|HASLO (WPA 8-63 znakow)");
       }
       else if(line=="wifiapply"){Serial.println("Restart...");resetAt=millis()+1000;}
+      else if(line.startsWith("hint0 ")||line.startsWith("hint1 ")){
+        int slot=line.charAt(4)-'0';String addr=line.substring(6);uint32_t numeric;
+        if(parseIPv4(addr.c_str(),numeric)&&privateIPv4(numeric)){
+          knownIP[slot]=addr;prefs.putString(knownKey(slot),addr);Serial.println("Zapisano proponowane IP (bez zmiany konfiguracji Wi-Fi).");
+        }else Serial.println("Format: hint0 prywatny_adres_IP");
+      }
+      else if(line.startsWith("ip0 ")||line.startsWith("ip1 ")){
+        int slot=line.charAt(2)-'0';String cfg=line.substring(4);
+        if(cfg=="dhcp"){
+          prefs.remove(ipKey(slot));prefs.remove(gwKey(slot));prefs.remove(maskKey(slot));
+          Serial.println("DHCP zapisany; zastosuj wifiapply.");
+        }else{
+          int p1=cfg.indexOf('|'),p2=cfg.indexOf('|',p1+1);
+          if(p1>0&&p2>p1){
+            String ip=cfg.substring(0,p1),gw=cfg.substring(p1+1,p2),mask=cfg.substring(p2+1);
+            if(validStaticIPv4(ip.c_str(),gw.c_str(),mask.c_str())){
+              prefs.putString(ipKey(slot),ip);prefs.putString(gwKey(slot),gw);prefs.putString(maskKey(slot),mask);
+              Serial.println("Statyczne IP zapisane; zastosuj wifiapply.");
+            }else Serial.println("Nieprawidlowy IP/brama/maska.");
+          }else Serial.println("Format: ip0 IP|BRAMA|MASKA albo ip0 dhcp");
+        }
+      }
       else if(line.startsWith("pin ")){
         String requested=line.substring(4);bool valid=requested.length()==8;
         for(size_t i=0;i<requested.length();i++)if(requested[i]<'0'||requested[i]>'9')valid=false;
@@ -363,6 +441,12 @@ void setup(){
   prefs.begin("sylmazg",false);
   ssid[0]=prefs.getString("ssid0","");ssid[1]=prefs.getString("ssid1","");
   pass[0]=prefs.getString("pass0","");pass[1]=prefs.getString("pass1","");
+  for(int slot=0;slot<2;slot++){
+    fixedIP[slot]=prefs.getString(ipKey(slot),"");
+    fixedGateway[slot]=prefs.getString(gwKey(slot),"");
+    fixedMask[slot]=prefs.getString(maskKey(slot),"");
+    knownIP[slot]=prefs.getString(knownKey(slot),"");
+  }
   wifiPref=prefs.getUChar("wifiPref",0);if(wifiPref>2)wifiPref=0;
   lastGood=prefs.getChar("lastGood",-1);if(lastGood>1||lastGood< -1)lastGood=-1;
   bleAllowed=prefs.getBool("bleAllowed",true);bleOnly=prefs.getBool("bleOnly",false);
@@ -382,7 +466,7 @@ void setup(){
     WiFi.onEvent([](WiFiEvent_t event,WiFiEventInfo_t info){
       if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED)__atomic_store_n(&lastReason,uint32_t(info.wifi_sta_disconnected.reason),__ATOMIC_RELAXED);
     });
-    WiFi.persistent(false);WiFi.setAutoReconnect(false);WiFi.mode(WIFI_STA);WiFi.setHostname(baseName.c_str());WiFi.setSleep(false);
+    WiFi.persistent(false);WiFi.setAutoReconnect(false);WiFi.mode(WIFI_STA);WiFi.setHostname(baseName.c_str());WiFi.setSleep(false);WiFi.setTxPower(WIFI_POWER_8_5dBm);
     beginWeb();
   }else WiFi.mode(WIFI_OFF);
   printInfo();publishNetwork();

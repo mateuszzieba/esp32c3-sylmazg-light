@@ -30,6 +30,6 @@ PY
 KEY="$HOME/.android/sylmazg-light-debug.keystore"
 mkdir -p "$(dirname "$KEY")"
 if [[ ! -f "$KEY" ]];then keytool -genkeypair -keystore "$KEY" -storepass android -keypass android -alias sylmazg -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Sylmazg Light,O=DIY,C=PL";fi
-"$BT/apksigner" sign --ks "$KEY" --ks-key-alias sylmazg --ks-pass pass:android --key-pass pass:android --out SylmazgLight-v2.1.apk build/aligned.apk
-"$BT/apksigner" verify SylmazgLight-v2.1.apk
-echo "Gotowe: $(realpath SylmazgLight-v2.1.apk)"
+"$BT/apksigner" sign --ks "$KEY" --ks-key-alias sylmazg --ks-pass pass:android --key-pass pass:android --out SylmazgLight-v2.2.apk build/aligned.apk
+"$BT/apksigner" verify SylmazgLight-v2.2.apk
+echo "Gotowe: $(realpath SylmazgLight-v2.2.apk)"

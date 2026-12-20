@@ -36,5 +36,6 @@ scripts/publish-github.sh
 scripts/setup-ubuntu.sh
 scripts/test-logic.sh
 scripts/update-v21.sh
+scripts/update-v22.sh
 tests/test_lighting.cpp
 tests/test_network.cpp
